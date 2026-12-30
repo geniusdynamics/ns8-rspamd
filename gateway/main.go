@@ -22,6 +22,7 @@ const probe = "From: probe@example.org\r\nTo: probe@example.net\r\nSubject: Scan
 type status struct {
 	Ready         bool              `json:"ready"`
 	WorkerReady   bool              `json:"worker_ready"`
+	BayesReady    bool              `json:"bayes_ready"`
 	AVStatus      string            `json:"av_status"`
 	LastProvider  string            `json:"last_provider"`
 	Time          time.Time         `json:"time"`
@@ -57,6 +58,7 @@ func (s *statistics) avSuccess(uuid string) {
 func (s *scanner) health(ctx context.Context) {
 	p, policyErr := s.loadPolicy()
 	_, workerErr := s.spamScan(ctx, []byte(probe), nil)
+	bayesReady := s.bayesPing(ctx)
 	avStatus := "off"
 	if p.AVMode == "required" {
 		avStatus = s.antivirus(ctx, p, []byte(probe))
@@ -64,9 +66,10 @@ func (s *scanner) health(ctx context.Context) {
 	s.stats.Lock()
 	defer s.stats.Unlock()
 	s.stats.WorkerReady = workerErr == nil
+	s.stats.BayesReady = bayesReady
 	s.stats.AVStatus = avStatus
 	s.stats.Time = time.Now()
-	s.stats.Ready = policyErr == nil && workerErr == nil && (avStatus == "off" || avStatus == "clean")
+	s.stats.Ready = policyErr == nil && workerErr == nil && bayesReady && (avStatus == "off" || avStatus == "clean")
 	data, err := json.Marshal(s.stats.status)
 	if err != nil {
 		return
@@ -131,6 +134,7 @@ func main() {
 			},
 		},
 	}
+	s.bayes = s.bayesPing
 	certificate := filepath.Join(state, "server.pem")
 	server := &http.Server{
 		Handler:           s,

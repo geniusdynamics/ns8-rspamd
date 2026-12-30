@@ -3,5 +3,5 @@ Description=Refresh Rspamd's selected antivirus service records
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/runagent scanner-control discover
+ExecStart=/usr/local/bin/runagent %E/bin/scanner-control discover
 TimeoutStartSec=12

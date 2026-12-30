@@ -15,7 +15,7 @@ ExecStart=/usr/bin/podman run --detach --replace --name rspamd-worker --cgroups=
     --log-driver=none --memory=768m \
     --volume %S/etc/rspamd/local.d:/etc/rspamd/local.d:ro,Z \
     --volume %S/etc/rspamd/override.d:/etc/rspamd/override.d:ro,Z \
-    --volume %S/state/worker:/run/scanner:Z --volume %S/state/rules:/etc/rspamd/rules:ro,Z \
+    --volume %S/state/worker:/run/scanner:z --volume %S/state/rules:/etc/rspamd/rules:ro,Z \
     docker.io/rspamd/rspamd:4.3.5
 ExecStop=/usr/bin/podman stop --ignore --cidfile %t/rspamd-worker.cid -t 10
 ExecStopPost=/usr/bin/podman rm --ignore --force --cidfile %t/rspamd-worker.cid

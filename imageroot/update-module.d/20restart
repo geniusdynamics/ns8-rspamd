@@ -3,4 +3,4 @@ set -e
 exec 1>&2
 systemctl --user daemon-reload
 systemctl --user try-restart rspamd.service rspamd-bayes-app.service rspamd-worker-app.service rspamd-gateway.service
-scanner-control update
+"$AGENT_INSTALL_DIR/bin/scanner-control" update

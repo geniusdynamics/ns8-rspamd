@@ -1,5 +1,5 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 umask 077
 
 # SAVE writes an RDB file and replaces it atomically only after completion.

@@ -63,6 +63,7 @@ type result struct {
 type scanner struct {
 	state  string
 	worker *http.Client
+	bayes  func(context.Context) bool
 	slots  chan struct{}
 	mu     sync.Mutex
 	retry  map[string]time.Time
@@ -186,6 +187,10 @@ func (s *scanner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !s.bayes(ctx) {
+		s.respond(w, started, "bayes", http.StatusServiceUnavailable, nil)
+		return
+	}
 	res, err := s.spamScan(ctx, body, r.Header)
 	if err != nil {
 		s.respond(w, started, "worker", http.StatusServiceUnavailable, nil)
@@ -196,6 +201,26 @@ func (s *scanner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		verdict = "spam"
 	}
 	s.respond(w, started, verdict, http.StatusOK, &res)
+}
+
+func (s *scanner) bayesPing(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(s.state, "worker", "bayes.sock"))
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	if conn.SetDeadline(deadline) != nil {
+		return false
+	}
+	if _, err := io.WriteString(conn, "*1\r\n$4\r\nPING\r\n"); err != nil {
+		return false
+	}
+	answer := make([]byte, len("+PONG\r\n"))
+	_, err = io.ReadFull(conn, answer)
+	return err == nil && string(answer) == "+PONG\r\n"
 }
 
 func (s *scanner) respond(w http.ResponseWriter, started time.Time, reason string, code int, res *result) {
