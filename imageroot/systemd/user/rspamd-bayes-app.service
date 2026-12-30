@@ -1,0 +1,20 @@
+[Unit]
+Description=Private persistent Bayes datastore
+BindsTo=rspamd.service
+PartOf=rspamd.service
+After=rspamd.service
+Before=rspamd-worker-app.service
+
+[Service]
+Environment=PODMAN_SYSTEMD_UNIT=%n
+Type=forking
+PIDFile=%t/rspamd-bayes.pid
+Restart=on-failure
+ExecStartPre=/usr/bin/rm -f %t/rspamd-bayes.pid %t/rspamd-bayes.cid
+ExecStart=/usr/bin/podman run --detach --replace --name rspamd-bayes --cgroups=no-conmon \
+    --conmon-pidfile %t/rspamd-bayes.pid --cidfile %t/rspamd-bayes.cid --pod-id-file %t/rspamd.pod-id \
+    --log-driver=none --memory=384m --volume rspamd-bayes:/data:Z \
+    docker.io/valkey/valkey:9.2.2-alpine valkey-server --bind 127.0.0.1 \
+    --save 60 1 --maxmemory 192mb --maxmemory-policy noeviction
+ExecStop=/usr/bin/podman stop --ignore --cidfile %t/rspamd-bayes.cid -t 10
+ExecStopPost=/usr/bin/podman rm --ignore --force --cidfile %t/rspamd-bayes.cid

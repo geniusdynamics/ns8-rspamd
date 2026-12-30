@@ -1,0 +1,4 @@
+#!/usr/bin/env python3
+from scanner_control import main
+
+main("configure")

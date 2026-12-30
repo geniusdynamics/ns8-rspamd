@@ -1,0 +1,18 @@
+[Unit]
+Description=Mesh-only authenticated Rspamd gateway
+After=rspamd-worker-app.service
+Requires=rspamd-worker-app.service
+PartOf=rspamd.service
+ConditionPathExists=%S/state/server.pem
+
+[Service]
+EnvironmentFile=%S/state/environment
+ExecStart=%S/bin/rspamd-scan-gateway %S/state ${SCANNER_LISTEN}
+Restart=on-failure
+TimeoutStopSec=5
+NoNewPrivileges=true
+MemoryMax=320M
+UMask=0077
+
+[Install]
+WantedBy=default.target

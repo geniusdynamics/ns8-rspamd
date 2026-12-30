@@ -1,15 +1,6 @@
 #!/bin/bash
-
-#
-# Copyright (C) 2023 Nethesis S.r.l.
-# SPDX-License-Identifier: GPL-3.0-or-later
-#
-
-# If the control reaches this step, the service can be enabled and started
-
 set -e
-
-# Redirect any output to the journal (stderr)
 exec 1>&2
-
-systemctl --user try-restart kickstart.service
+systemctl --user daemon-reload
+systemctl --user try-restart rspamd.service rspamd-bayes-app.service rspamd-worker-app.service rspamd-gateway.service
+scanner-control update
