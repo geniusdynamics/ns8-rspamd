@@ -10,11 +10,11 @@ Environment=PODMAN_SYSTEMD_UNIT=%n
 Type=forking
 PIDFile=%t/rspamd-bayes.pid
 Restart=on-failure
-ExecStartPre=/usr/bin/rm -f %t/rspamd-bayes.pid %t/rspamd-bayes.cid %S/state/worker/bayes.sock
+ExecStartPre=/usr/bin/rm -f %t/rspamd-bayes.pid %t/rspamd-bayes.cid %t/rspamd-worker/bayes.sock
 ExecStart=/usr/bin/podman run --detach --replace --name rspamd-bayes --cgroups=no-conmon \
     --conmon-pidfile %t/rspamd-bayes.pid --cidfile %t/rspamd-bayes.cid --pod-id-file %t/rspamd.pod-id \
     --log-driver=none --memory=384m --volume rspamd-bayes:/data:Z \
-    --volume %S/state/worker:/run/scanner:z \
+    --volume %t/rspamd-worker:/run/scanner:z \
     docker.io/valkey/valkey:9.2.2-alpine valkey-server --bind 127.0.0.1 \
     --unixsocket /run/scanner/bayes.sock --unixsocketperm 666 \
     --save 60 1 --maxmemory 192mb --maxmemory-policy noeviction

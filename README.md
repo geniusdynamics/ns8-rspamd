@@ -23,7 +23,7 @@ tests/real-engines.sh
 node /path/to/ns8-agent-skills/scripts/ns8-gate.mjs --root . --strict
 ```
 
-`tests/real-engines.sh` uses an offline Podman pod and a loopback test
-gateway. `tests/provider.robot` runs the install-to-restore lifecycle
+`tests/real-engines.sh` uses an offline Podman pod, a loopback gateway and
+a controlled HTTPS ClamAV fixture. `tests/provider.robot` runs the install-to-restore lifecycle
 against a disposable NS8 VM in GitHub Actions. Use the fixtures under
 `tests/fixtures` for direct and combined scanner tests.

@@ -8,3 +8,7 @@
 - /state/server-ca.pem
 - /state/certificate.json
 - /state/scanner.lock
+# Only the Valkey volume belongs to scanner state. Legacy worker images
+# could create a transient anonymous volume between rsync passes.
++ /volumes/rspamd-bayes/
+- /volumes/*/

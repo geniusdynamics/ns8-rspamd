@@ -188,7 +188,8 @@ def configure(config, *, inactive_ok=False):
         raise ValueError("required antivirus needs at least one selected provider UUID")
     with agent.redis_connect(use_replica=True) as rdb:
         host = mesh_host(rdb, NODE)
-    staged = read("pending-tls.json", {}) if config.pop("activate_tls", False) else {}
+    activate = config.pop("activate_tls", False)
+    staged = read("pending-tls.json", {}) if activate else {}
     if staged:
         bundle = (staged["certificate"] + "\n" + staged["private_key"]).encode()
         ca = staged["ca"].encode()
@@ -205,6 +206,7 @@ def configure(config, *, inactive_ok=False):
     except (ValueError, OSError):
         if not inactive_ok:
             raise
+        systemctl("stop", "rspamd-gateway.service")
         write_json("policy.json", config)
         publish()
         return
@@ -259,7 +261,8 @@ def health():
     status = read("status.json", {})
     try:
         stamp = dt.datetime.fromisoformat(status["time"])
-        if dt.datetime.now(dt.timezone.utc) - stamp < dt.timedelta(seconds=15):
+        elapsed = dt.datetime.now(dt.timezone.utc) - stamp
+        if dt.timedelta(0) <= elapsed < dt.timedelta(seconds=15):
             return status
     except (KeyError, TypeError, ValueError):
         pass
@@ -275,11 +278,14 @@ def configuration():
     with agent.redis_connect(use_replica=True) as rdb:
         providers = discover(rdb)
         host = mesh_host(rdb, NODE)
-    data.update(config, ready=probe.get("ready", False), worker_ready=probe.get("worker_ready", False),
+    certificate_valid = bool(expiry and ssl.cert_time_to_seconds(expiry) > dt.datetime.now().timestamp()
+                             and data.get("mesh_host") == host)
+    data.update(config, ready=certificate_valid and probe.get("ready", False),
+                worker_ready=probe.get("worker_ready", False),
+                bayes_ready=probe.get("bayes_ready", False),
                 av_status=probe.get("av_status", ""), last_provider=probe.get("last_provider", ""),
                 endpoint=f"https://{config['tls_name']}:{PORT}/checkv2" if expiry else "",
-                certificate_valid=bool(expiry and ssl.cert_time_to_seconds(expiry) > dt.datetime.now().timestamp()
-                                       and data.get("mesh_host") == host),
+                certificate_valid=certificate_valid,
                 tls_staged=(STATE / "pending-tls.json").exists(),
                 consumers=[{"uuid": uuid, "module_id": g["module_id"], "changed": g["changed"]}
                            for uuid, g in sorted(grants.items())],
@@ -292,11 +298,7 @@ def lifecycle(mode):
     if mode == "create":
         os.umask(0o077)
         (STATE / "av").mkdir(mode=0o700, exist_ok=True)
-        (STATE / "worker").mkdir(mode=0o777, exist_ok=True)
-        # Only the module user can traverse STATE. The mapped non-root
-        # Rspamd UID must be able to bind inside this separately mounted directory.
         STATE.chmod(0o700)
-        (STATE / "worker").chmod(0o777)
         (STATE / "rules").mkdir(mode=0o755, exist_ok=True)
         (STATE / "rules").chmod(0o755)
     elif mode == "destroy":
@@ -342,10 +344,8 @@ def secrets_input():
         ca = data.get("ca", "")
         if ca:
             ssl.create_default_context(cadata=ca)
-            write(f"av/{uuid}.pem", ca.encode())
-        else:
-            (STATE / f"av/{uuid}.pem").unlink(missing_ok=True)
-        write_json(f"av/{uuid}.json", {"token": token, "tls_name": name})
+        write_json(f"av/{uuid}.json", {"token": token, "tls_name": name, "ca": ca})
+        (STATE / f"av/{uuid}.pem").unlink(missing_ok=True)
         refresh()
     elif sys.argv[2] in {"authorize", "revoke"}:
         grant(data, revoke=sys.argv[2] == "revoke")
@@ -383,7 +383,7 @@ def main(command):
                     user = os.getenv("AGENT_TASK_USER")
                     with agent.redis_connect() as rdb:
                         role = rdb.hget(f"roles/{user}", AGENT) if user and "/" not in user else ""
-                    if "owner" not in (role or "").split(","):
+                    if "owner" not in [name.strip() for name in (role or "").split(",")]:
                         raise ValueError("scanner grants require the instance owner role")
                     grant(json.load(sys.stdin), revoke=command == "revoke")
                 elif command == "secrets":

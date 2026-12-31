@@ -10,6 +10,7 @@ worker="$pod-worker"
 bayes="$pod-bayes"
 cleanup() {
     if [[ -n "${gateway_pid:-}" ]]; then kill "$gateway_pid" 2>/dev/null || true; fi
+    if [[ -n "${fixture_pid:-}" ]]; then kill "$fixture_pid" 2>/dev/null || true; fi
     podman pod rm --force --ignore "$pod" >/dev/null
     rm -rf -- "$base"
 }
@@ -38,7 +39,7 @@ podman pod create --name "$pod" --network none >/dev/null
 podman run -d --name "$bayes" --pod "$pod" \
     -v "$base/worker:/run/scanner:z" docker.io/valkey/valkey:9.2.2-alpine \
     valkey-server --bind 127.0.0.1 --unixsocket /run/scanner/bayes.sock --unixsocketperm 666 >/dev/null
-podman run -d --name "$worker" --pod "$pod" \
+podman run -d --name "$worker" --pod "$pod" --image-volume=ignore \
     -v "$base/worker:/run/scanner:z" -v "$base/rules:/etc/rspamd/rules:ro,Z" \
     -v "$PWD/imageroot/etc/rspamd/local.d:/etc/rspamd/local.d:ro,Z" \
     -v "$PWD/imageroot/etc/rspamd/override.d:/etc/rspamd/override.d:ro,Z" \
@@ -56,7 +57,7 @@ printf '{"test":{"verifier":"%s"}}\n' "$verifier" > "$base/grants.json"
 printf 'Password: %s\n' "$wire" > "$base/request-headers"
 (cd gateway && GOMAXPROCS=2 "${GO:-go}" build -o "$base/gateway" .)
 port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
-"$base/gateway" "$base" "127.0.0.1:$port" &
+"$base/gateway" "$base" "127.0.0.1:$port" "$base/worker" &
 gateway_pid=$!
 
 for _ in $(seq 1 20); do
@@ -77,6 +78,34 @@ scan() {
 scan clean --fail --header @"$base/request-headers" | tee /dev/stderr | jq -e '.action == "no action" and .is_skipped == false'
 scan spam --fail --header @"$base/request-headers" | tee /dev/stderr | jq -e '.action == "reject" and .is_skipped == false'
 [[ $(scan clean -o /dev/null -w '%{http_code}') == 401 ]]
+
+# Exercise the complete HTTPS AV -> real worker chain independently of
+# FreshClam availability and without putting malware in the repository.
+umask 077
+uuid=17116568-6b6a-4cca-9a54-65740fa658ab
+mkdir "$base/av"
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' > "$base/av-fixture-token"
+python3 tests/fixtures/clamav_stub.py "$base" &
+fixture_pid=$!
+for _ in $(seq 1 10); do
+    if [[ -s "$base/av-port" ]]; then break; fi
+    sleep 1
+done
+jq -n --rawfile token "$base/av-fixture-token" --rawfile ca "$base/ca.pem" \
+    '{tls_name:"rspamd.test",token:$token,ca:$ca}' > "$base/av/$uuid.json"
+jq -n --arg uuid "$uuid" --argjson port "$(cat "$base/av-port")" \
+    '{expires:"2099-01-01T00:00:00Z",endpoints:{($uuid):{host:"127.0.0.1",port:$port,tls_name:"rspamd.test",max_bytes:10485760}}}' > "$base/discovery.json"
+jq --arg uuid "$uuid" '.av_mode="required" | .av_uuids=[$uuid]' "$base/policy.json" > "$base/policy.new"
+mv "$base/policy.new" "$base/policy.json"
+scan clean --fail --header @"$base/request-headers" | jq -e '.action == "no action"'
+scan spam --fail --header @"$base/request-headers" | jq -e '.action == "reject" and .score == 0'
+kill "$fixture_pid"
+wait "$fixture_pid" || true
+fixture_pid=
+[[ $(scan clean --header @"$base/request-headers" -o /dev/null -w '%{http_code}') == 503 ]]
+jq '.av_mode="off" | .av_uuids=[]' "$base/policy.json" > "$base/policy.new"
+mv "$base/policy.new" "$base/policy.json"
+
 podman exec "$bayes" valkey-cli --raw SAVE | grep -qx OK
 podman exec "$bayes" test -f /data/dump.rdb
 podman stop "$bayes" >/dev/null

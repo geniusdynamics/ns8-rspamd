@@ -1,0 +1,23 @@
+name: Check scanner
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  scanner:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: gateway/go.mod
+          cache: false
+      - name: Gateway tests
+        working-directory: gateway
+        run: go test -race ./...
+      - name: Real Rspamd and Valkey tests
+        run: tests/real-engines.sh

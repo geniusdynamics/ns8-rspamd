@@ -1,20 +1,30 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
 image=$1
 work=$2
 cd "$work"
 name=rspamd.ns8-ci.test
 modules=()
+repo=
 cleanup() {
     status=$?
     if ((status)); then
         for id in "${modules[@]}"; do
             runagent -m "$id" systemctl --user status rspamd.service rspamd-gateway.service --no-pager >&2 || true
             runagent -m "$id" podman ps -a >&2 || true
+            journalctl -t "agent@$id" --no-pager -n 35 >&2 || true
         done
     fi
-    for id in "${modules[@]}"; do remove-module --no-preserve "$id" >/dev/null || true; done
+    for id in "${modules[@]}"; do
+        if [[ -n $(owner "$id") ]]; then
+            remove-module --no-preserve "$id" >/dev/null || status=1
+            [[ $(redis-cli --raw EXISTS "module/$id/srv/tcp/rspamd-scan") == 0 ]] || status=1
+        fi
+    done
+    if [[ -n "$repo" ]]; then
+        api cluster/remove-backup-repository "{\"id\":\"$repo\"}" >/dev/null || status=1
+    fi
     sed -i '/ # rspamd-ci-fixture$/d' /etc/hosts
     rm -rf -- "$work"
     exit "$status"
@@ -23,7 +33,11 @@ trap cleanup EXIT
 trap 'printf "Lifecycle failed at line %s\n" "$LINENO" >&2' ERR
 
 api() { api-cli run "$1" --data "$2"; }
-install() { add-module "$image" 1 | jq -er '.module_id'; }
+install() {
+    local request
+    request=$(jq -cn --arg image "$image" '{image:$image,node:1}')
+    api cluster/add-module "$request" | jq -er '.module_id'
+}
 cfg() { api "module/$1/get-configuration" '{}'; }
 owner() { redis-cli --raw HGET cluster/module_uuid "$1"; }
 local_secret() { runagent -m "$1" scanner-control secrets "$2"; }
@@ -96,6 +110,15 @@ cfg "$provider" | jq -e '.consumers | length == 1 and all(.[]; has("verifier") |
 runagent -m "$provider" export-metrics | grep '^rspamd_ready 1$'
 runagent -m "$provider" podman exec rspamd-bayes valkey-cli SET ci:restore persistent >/dev/null
 
+echo Testing forced in-place update
+api cluster/update-module "$(jq -cn --arg id "$provider" --arg image "$image" \
+    '{module_url:$image,instances:[$id],force:true}')"
+ready "$provider"
+[[ $(redis-cli --raw HGET "module/$provider/srv/tcp/rspamd-scan" port) == "$port" ]]
+[[ $(code --header @rotated.h) == 401 ]]
+[[ $(code --header @second.h) == 200 ]]
+[[ $(runagent -m "$provider" podman exec rspamd-bayes valkey-cli --raw GET ci:restore) == persistent ]]
+
 echo Testing clone isolation
 clone=$(api cluster/clone-module "{\"module\":\"$provider\",\"node\":1,\"replace\":false}" | jq -er '.module_id')
 modules+=("$clone")
@@ -105,8 +128,10 @@ cfg "$clone" | jq -e '.consumers == [] and .endpoint == "" and .ready == false'
 ready "$provider"
 
 echo Testing snapshot restore without inherited grants
-repo=$(api cluster/add-backup-repository "{\"name\":\"rspamd-fixture\",\"provider\":\"cluster\",\"url\":\"webdav:http://$mesh:4694\",\"password\":\"\",\"parameters\":{}}" | jq -er '.id')
-job=$(api cluster/add-backup "{\"name\":\"rspamd-fixture\",\"repository\":\"$repo\",\"schedule\":\"daily\",\"retention\":1,\"instances\":[\"$provider\"],\"enabled\":true}" | jq -er '.id')
+backup_url=$(api cluster/list-cluster-backup-endpoints '{}' | jq -er '.endpoints[0].url')
+repo=$(api cluster/add-backup-repository "$(jq -cn --arg url "$backup_url" \
+    '{name:"rspamd-fixture",provider:"cluster",url:$url,password:"",parameters:{}}')" | jq -er '.id')
+job=$(api cluster/add-backup "{\"name\":\"rspamd-fixture\",\"repository\":\"$repo\",\"schedule\":\"daily\",\"retention\":1,\"instances\":[\"$provider\"],\"enabled\":true}" | jq -er 'select(type == "number" and . >= 1)')
 api cluster/run-backup "{\"id\":$job}"
 snapshot=""
 for _ in $(seq 1 45); do
