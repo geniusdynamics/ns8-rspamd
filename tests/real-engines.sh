@@ -75,7 +75,17 @@ scan() {
         --header 'Content-Type: application/octet-stream' --data-binary "@tests/fixtures/$1.eml" \
         "${@:2}" "https://rspamd.test:$port/checkv2"
 }
-scan clean --fail --header @"$base/request-headers" | tee /dev/stderr | jq -e '.action == "no action" and .is_skipped == false'
+assert_av_mode() {
+    local values
+    values=$(awk 'tolower($0) ~ /^x-ns8-av-mode:/ {
+        sub(/^[^:]*:[ \t]*/, ""); sub(/\r$/, ""); print
+    }' "$base/response-headers")
+    [[ "$values" == "$1" ]]
+}
+scan clean --fail --header @"$base/request-headers" \
+    --header 'X-NS8-AV-Mode: required' --dump-header "$base/response-headers" |
+    tee /dev/stderr | jq -e '.action == "no action" and .is_skipped == false'
+assert_av_mode ''
 scan spam --fail --header @"$base/request-headers" | tee /dev/stderr | jq -e '.action == "reject" and .is_skipped == false'
 [[ $(scan clean -o /dev/null -w '%{http_code}') == 401 ]]
 
@@ -97,12 +107,18 @@ jq -n --arg uuid "$uuid" --argjson port "$(cat "$base/av-port")" \
     '{expires:"2099-01-01T00:00:00Z",endpoints:{($uuid):{host:"127.0.0.1",port:$port,tls_name:"rspamd.test",max_bytes:10485760}}}' > "$base/discovery.json"
 jq --arg uuid "$uuid" '.av_mode="required" | .av_uuids=[$uuid]' "$base/policy.json" > "$base/policy.new"
 mv "$base/policy.new" "$base/policy.json"
-scan clean --fail --header @"$base/request-headers" | jq -e '.action == "no action"'
-scan spam --fail --header @"$base/request-headers" | jq -e '.action == "reject" and .score == 0'
+scan clean --fail --header @"$base/request-headers" --dump-header "$base/response-headers" |
+    jq -e '.action == "no action"'
+assert_av_mode required
+scan spam --fail --header @"$base/request-headers" --dump-header "$base/response-headers" |
+    jq -e '.action == "reject" and .score == 0'
+assert_av_mode required
 kill "$fixture_pid"
 wait "$fixture_pid" || true
 fixture_pid=
-[[ $(scan clean --header @"$base/request-headers" -o /dev/null -w '%{http_code}') == 503 ]]
+[[ $(scan clean --header @"$base/request-headers" --dump-header "$base/response-headers" \
+    -o /dev/null -w '%{http_code}') == 503 ]]
+assert_av_mode ''
 jq '.av_mode="off" | .av_uuids=[]' "$base/policy.json" > "$base/policy.new"
 mv "$base/policy.new" "$base/policy.json"
 
