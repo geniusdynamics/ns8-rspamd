@@ -57,7 +57,7 @@ printf '{"test":{"verifier":"%s"}}\n' "$verifier" > "$base/grants.json"
 printf 'Password: %s\n' "$wire" > "$base/request-headers"
 (cd gateway && GOMAXPROCS=2 "${GO:-go}" build -o "$base/gateway" .)
 port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
-"$base/gateway" "$base" "127.0.0.1:$port" &
+"$base/gateway" "$base" "127.0.0.1:$port" "$base/worker" &
 gateway_pid=$!
 
 for _ in $(seq 1 20); do

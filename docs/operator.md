@@ -126,6 +126,12 @@ private DNS and renew the certificate if its identity changes; update the
 full URL and credential in each KumoMTA consumer.
 
 Update one instance at a time. Traffic may defer while it drains and restarts.
+An instance installed from the initial development build (PR #1) kept
+live sockets under `state/worker`; the NS8 updater cannot extract over
+those container-owned sockets. For that one upgrade, stop
+`rspamd.service` first, then delete only `worker/scan.sock` and
+`worker/bayes.sock` via the module's `runagent` shell before starting the
+NS8 update. The new build places sockets in per-user runtime storage.
 Before removal, use Settings to check who is linked, then update their
 configuration or move them to a verified equivalent scanner. Remove the
 module with NS8; its service discovery record and grants are deleted.

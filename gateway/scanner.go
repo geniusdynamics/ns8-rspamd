@@ -215,10 +215,10 @@ func (s *scanner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, started, verdict, http.StatusOK, &res)
 }
 
-func (s *scanner) bayesPing(ctx context.Context) bool {
+func bayesPing(ctx context.Context, socket string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(s.state, "worker", "bayes.sock"))
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return false
 	}

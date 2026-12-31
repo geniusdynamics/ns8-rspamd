@@ -7,7 +7,7 @@ ConditionPathExists=%S/state/server.pem
 
 [Service]
 EnvironmentFile=%S/state/environment
-ExecStart=%S/bin/rspamd-scan-gateway %S/state ${SCANNER_LISTEN}
+ExecStart=%S/bin/rspamd-scan-gateway %S/state ${SCANNER_LISTEN} %t/rspamd-worker
 Restart=on-failure
 TimeoutStopSec=5
 NoNewPrivileges=true

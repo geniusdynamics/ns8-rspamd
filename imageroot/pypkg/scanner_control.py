@@ -298,11 +298,7 @@ def lifecycle(mode):
     if mode == "create":
         os.umask(0o077)
         (STATE / "av").mkdir(mode=0o700, exist_ok=True)
-        (STATE / "worker").mkdir(mode=0o777, exist_ok=True)
-        # Only the module user can traverse STATE. The mapped non-root
-        # Rspamd UID must be able to bind inside this separately mounted directory.
         STATE.chmod(0o700)
-        (STATE / "worker").chmod(0o777)
         (STATE / "rules").mkdir(mode=0o755, exist_ok=True)
         (STATE / "rules").chmod(0o755)
     elif mode == "destroy":

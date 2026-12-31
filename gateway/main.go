@@ -61,7 +61,7 @@ func (s *statistics) avSuccess(uuid string) {
 func (s *scanner) health(ctx context.Context) {
 	p, policyErr := s.loadPolicy()
 	_, workerErr := s.spamScan(ctx, []byte(probe), nil)
-	bayesReady := s.bayesPing(ctx)
+	bayesReady := s.bayes(ctx)
 	avStatus := "off"
 	if p.AVMode == "required" {
 		avStatus = s.antivirus(ctx, p, []byte(probe))
@@ -115,17 +115,18 @@ func (l limitedListener) Accept() (net.Conn, error) {
 }
 
 func main() {
-	if len(os.Args) != 3 {
-		log.Fatal("expected a state directory and listen address")
+	if len(os.Args) != 4 {
+		log.Fatal("expected a state directory, listen address and runtime directory")
 	}
 	state, addr := os.Args[1], os.Args[2]
+	runtime := os.Args[3]
 	host, port, err := net.SplitHostPort(addr)
 	portNumber, portErr := strconv.Atoi(port)
 	if address := net.ParseIP(host); err != nil || address == nil || address.IsUnspecified() ||
 		portErr != nil || portNumber < 1 || portNumber > 65535 {
 		log.Fatal("an explicit mesh IP and allocated port are required")
 	}
-	socket := filepath.Join(state, "worker", "scan.sock")
+	socket := filepath.Join(runtime, "scan.sock")
 	s := &scanner{
 		state: state,
 		slots: make(chan struct{}, 8),
@@ -143,7 +144,7 @@ func main() {
 			},
 		},
 	}
-	s.bayes = s.bayesPing
+	s.bayes = func(ctx context.Context) bool { return bayesPing(ctx, filepath.Join(runtime, "bayes.sock")) }
 	certificate := filepath.Join(state, "server.pem")
 	server := &http.Server{
 		Handler:           s,

@@ -6,6 +6,8 @@ Before=rspamd-bayes-app.service rspamd-worker-app.service
 [Service]
 Type=forking
 PIDFile=%t/rspamd.pid
+RuntimeDirectory=rspamd-worker
+RuntimeDirectoryMode=0777
 Environment=PODMAN_SYSTEMD_UNIT=%n
 ExecStartPre=/usr/bin/rm -f %t/rspamd.pid %t/rspamd.pod-id
 ExecStartPre=/usr/bin/podman pod create --name rspamd --replace --infra-conmon-pidfile %t/rspamd.pid --pod-id-file %t/rspamd.pod-id

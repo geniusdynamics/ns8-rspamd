@@ -12,6 +12,7 @@ cleanup() {
         for id in "${modules[@]}"; do
             runagent -m "$id" systemctl --user status rspamd.service rspamd-gateway.service --no-pager >&2 || true
             runagent -m "$id" podman ps -a >&2 || true
+            journalctl -t "agent@$id" --no-pager -n 35 >&2 || true
         done
     fi
     for id in "${modules[@]}"; do
