@@ -25,6 +25,7 @@ const firstUUID = "b27426f3-c257-4212-93bb-dece31f6ad2b"
 const secondUUID = "c27426f3-c257-4212-93bb-dece31f6ad2b"
 
 const fixture = "From: a@example.org\r\nTo: b@example.net\r\n\r\nhello\r\n"
+const testAVModeHeader = "X-NS8-AV-Mode"
 
 func token(value byte) string {
 	return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{value}, 32))
@@ -72,7 +73,11 @@ func setup(t *testing.T, reply func(*http.Request) string) *scanner {
 			if err := r.Context().Err(); err != nil {
 				return nil, err
 			}
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(reply(r)))}, nil
+			return &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{http.CanonicalHeaderKey(testAVModeHeader): {"required", "spoofed"}},
+				Body:       io.NopCloser(strings.NewReader(reply(r))),
+			}, nil
 		})},
 	}
 }
@@ -83,11 +88,27 @@ func submit(s *scanner, wire string, body string) *httptest.ResponseRecorder {
 	req.Header.Set("Password", wire)
 	req.Header.Set("Settings", "untrusted")
 	req.Header.Set("File", "/ignored")
+	req.Header.Add(testAVModeHeader, "required")
+	req.Header.Add(testAVModeHeader, "spoofed")
 	req.Header.Add("Rcpt", "a@example.org")
 	req.Header.Add("Rcpt", "b@example.net")
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, req)
 	return rec
+}
+
+func assertAVMode(t *testing.T, rec *httptest.ResponseRecorder, wantRequired bool) {
+	t.Helper()
+	got := rec.Result().Header.Values(testAVModeHeader)
+	if wantRequired {
+		if len(got) != 1 || got[0] != "required" {
+			t.Errorf("%s = %q, want exactly one required value", testAVModeHeader, got)
+		}
+		return
+	}
+	if len(got) != 0 {
+		t.Errorf("%s = %q, want absent", testAVModeHeader, got)
+	}
 }
 
 func TestScanAdmissionAndRotation(t *testing.T) {
@@ -97,6 +118,9 @@ func TestScanAdmissionAndRotation(t *testing.T) {
 		if r.Header.Get("Password") != "" || r.Header.Get("File") != "" || r.Header.Get("Settings") != "" {
 			t.Error("gateway forwarded a forbidden header")
 		}
+		if len(r.Header.Values(testAVModeHeader)) != 0 {
+			t.Error("gateway forwarded caller's AV mode header to worker")
+		}
 		if values := r.Header.Values("Rcpt"); len(values) != 2 || values[1] != "b@example.net" {
 			t.Errorf("repeated recipients lost: %v", values)
 		}
@@ -104,9 +128,11 @@ func TestScanAdmissionAndRotation(t *testing.T) {
 	})
 	expect := func(wire, data string, status int) {
 		t.Helper()
-		if got := submit(s, wire, data).Code; got != status {
-			t.Fatalf("got %d, want %d", got, status)
+		rec := submit(s, wire, data)
+		if rec.Code != status {
+			t.Fatalf("got %d, want %d", rec.Code, status)
 		}
+		assertAVMode(t, rec, false)
 	}
 	expect("", fixture, 401)
 	expect(token(3), fixture, 401)
@@ -208,6 +234,7 @@ func TestMandatoryAV(t *testing.T) {
 			})
 			first, calls := serveAV(t, s, firstUUID, func(w http.ResponseWriter) {
 				w.Header().Set("Location", "https://example.net")
+				w.Header().Set(testAVModeHeader, "spoofed")
 				w.WriteHeader(tc.reply)
 				_, _ = io.WriteString(w, tc.body)
 			}, tc.trusted)
@@ -224,11 +251,80 @@ func TestMandatoryAV(t *testing.T) {
 			if rec.Code != tc.want || worker != tc.wantScan || (standby.Load() == 1) != tc.standby {
 				t.Fatalf("got status=%d worker=%t standby=%d", rec.Code, worker, standby.Load())
 			}
+			assertAVMode(t, rec, tc.want == http.StatusOK)
 			if !tc.trusted && calls.Load() != 0 {
 				t.Fatal("credentials reached server with invalid certificate")
 			}
 			if tc.name == "infected" && !strings.Contains(rec.Body.String(), `"action":"reject"`) {
 				t.Fatal("malware was not rejected")
+			}
+		})
+	}
+}
+
+func TestAVModeAfterCleanScanFailure(t *testing.T) {
+	for _, name := range []string{"bayes unavailable", "worker skipped"} {
+		t.Run(name, func(t *testing.T) {
+			s := setup(t, func(*http.Request) string {
+				return `{"action":"no action","score":0,"is_skipped":true}`
+			})
+			if name == "bayes unavailable" {
+				s.bayes = func(context.Context) bool { return false }
+			}
+			first, calls := serveAV(t, s, firstUUID, func(w http.ResponseWriter) {
+				_, _ = io.WriteString(w, `{"verdict":"clean"}`)
+			}, true)
+			saveJSON(t, filepath.Join(s.state, "policy.json"), policy{
+				MaxBytes: 1024, AVMode: "required", AVUUIDs: []string{firstUUID},
+			})
+			saveJSON(t, filepath.Join(s.state, "discovery.json"), discovery{
+				Expires: time.Now().Add(time.Minute), Endpoints: map[string]endpoint{firstUUID: first},
+			})
+			rec := submit(s, token(1), fixture)
+			if rec.Code != http.StatusServiceUnavailable || calls.Load() != 1 {
+				t.Fatalf("got status=%d AV calls=%d, want status=503 and one AV call", rec.Code, calls.Load())
+			}
+			assertAVMode(t, rec, false)
+		})
+	}
+}
+
+func TestAVModeUsesRequestPolicySnapshot(t *testing.T) {
+	for _, modes := range [][2]string{{"required", "off"}, {"off", "required"}} {
+		t.Run(modes[0]+" to "+modes[1], func(t *testing.T) {
+			var scans int
+			s := setup(t, func(*http.Request) string {
+				scans++
+				return `{"action":"no action","score":0,"is_skipped":false}`
+			})
+			first, calls := serveAV(t, s, firstUUID, func(w http.ResponseWriter) {
+				_, _ = io.WriteString(w, `{"verdict":"clean"}`)
+			}, true)
+			saveJSON(t, filepath.Join(s.state, "discovery.json"), discovery{
+				Expires: time.Now().Add(time.Minute), Endpoints: map[string]endpoint{firstUUID: first},
+			})
+			policyPath := filepath.Join(s.state, "policy.json")
+			saveJSON(t, policyPath, policy{MaxBytes: 1024, AVMode: modes[0], AVUUIDs: []string{firstUUID}})
+			nextPolicy := filepath.Join(s.state, "policy.new")
+			saveJSON(t, nextPolicy, policy{MaxBytes: 1024, AVMode: modes[1], AVUUIDs: []string{firstUUID}})
+			s.bayes = func(context.Context) bool {
+				// Update the policy during the first request, before the worker replies.
+				if scans == 0 {
+					if err := os.Rename(nextPolicy, policyPath); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return true
+			}
+			for _, mode := range modes {
+				rec := submit(s, token(1), fixture)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("got status=%d for %s, want 200", rec.Code, mode)
+				}
+				assertAVMode(t, rec, mode == "required")
+			}
+			if calls.Load() != 1 || scans != 2 {
+				t.Fatalf("got AV calls=%d worker calls=%d, want 1 and 2", calls.Load(), scans)
 			}
 		})
 	}
@@ -274,9 +370,11 @@ func TestUnavailableAVStopsAfterOneStandby(t *testing.T) {
 			Expires:   time.Now().Add(time.Minute),
 			Endpoints: map[string]endpoint{firstUUID: first, secondUUID: second, thirdUUID: third},
 		})
-		if got := submit(s, token(1), fixture).Code; got != 503 {
-			t.Fatalf("expected deferral without a healthy standby, got %d", got)
+		rec := submit(s, token(1), fixture)
+		if rec.Code != 503 {
+			t.Fatalf("expected deferral without a healthy standby, got %d", rec.Code)
 		}
+		assertAVMode(t, rec, false)
 		if firstCalls.Load() != 1 || secondCalls.Load() != 1 || thirdCalls.Load() != 0 {
 			t.Fatalf("wanted exactly two attempts, got %d/%d/%d", firstCalls.Load(), secondCalls.Load(), thirdCalls.Load())
 		}

@@ -60,7 +60,7 @@ test client using the same CA and DNS, start with `tests/fixtures/clean.eml`:
 
 ```bash
 { printf 'Password: '; cat scanner.token; printf '\n'; } > scanner.headers
-curl --fail-with-body --cacert root.pem -H @scanner.headers \
+curl --include --fail-with-body --cacert root.pem -H @scanner.headers \
   -H 'Content-Type: application/octet-stream' \
   -H 'From: sender@example.org' \
   -H 'Rcpt: first@example.net' -H 'Rcpt: second@example.net' \
@@ -103,11 +103,20 @@ defer mail. The gateway never sends mail to Rspamd after an incomplete AV
 scan. Set each MTA's message size no higher than the smallest selected
 provider's limit. Large/slow scans that exceed the budget defer.
 
+An HTTP `200` includes one `X-NS8-AV-Mode: required` response header only if
+that request ran with required AV and ClamAV either returned clean followed
+by a successful spam scan, or detected an infection and the gateway returned
+`reject`. A successful standby scan also counts. AV-off responses, errors
+and incomplete scans omit the header. If the header is absent, callers
+cannot assume that this message passed through required AV. The JSON
+response is unchanged.
+
 For combined testing, use the fixture and HTTPS command above with required
-AV on: confirm the clean verdict, then repeat while the selected ClamAV
-instances are stopped (expect `503`). Run the ClamAV module's benign malware
-test fixture through this same command and expect `reject`. Validate the
-corresponding KumoMTA SMTP and HTTP responses separately.
+AV on: confirm the clean verdict and the header, then repeat while the
+selected ClamAV instances are stopped (expect `503` without the header).
+Run the ClamAV module's benign malware test fixture through this same
+command and expect `reject` with the header. Validate the corresponding
+KumoMTA SMTP and HTTP responses separately.
 
 ## Backup, update and removal
 

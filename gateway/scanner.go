@@ -24,9 +24,10 @@ import (
 )
 
 const (
-	maxMessage = 10 * 1024 * 1024
-	scanBudget = 2500 * time.Millisecond
-	avAttempt  = 700 * time.Millisecond
+	maxMessage   = 10 * 1024 * 1024
+	scanBudget   = 2500 * time.Millisecond
+	avAttempt    = 700 * time.Millisecond
+	avModeHeader = "X-NS8-AV-Mode"
 )
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
@@ -187,13 +188,16 @@ func (s *scanner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, started, "body", http.StatusBadRequest, nil)
 		return
 	}
+	var avClean bool
 	if p.AVMode == "required" {
 		switch av := s.antivirus(ctx, p, body); av {
 		case "infected":
 			score, skipped := 0.0, false
+			w.Header().Set(avModeHeader, "required")
 			s.respond(w, started, av, http.StatusOK, &result{"reject", &score, &skipped})
 			return
 		case "clean":
+			avClean = true
 		default:
 			s.respond(w, started, av, http.StatusServiceUnavailable, nil)
 			return
@@ -211,6 +215,9 @@ func (s *scanner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	verdict := "pass"
 	if res.Action != "no action" && res.Action != "accept" {
 		verdict = "spam"
+	}
+	if avClean {
+		w.Header().Set(avModeHeader, "required")
 	}
 	s.respond(w, started, verdict, http.StatusOK, &res)
 }
