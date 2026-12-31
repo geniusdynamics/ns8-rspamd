@@ -85,6 +85,8 @@
     "not_ready": "Scanner unavailable",
     "worker_ready": "The spam worker passed its probe scan.",
     "worker_unavailable": "The spam worker probe has not succeeded.",
+    "bayes_ready": "The Bayes datastore is responding.",
+    "bayes_unavailable": "The Bayes datastore is unavailable.",
     "av_required": "Antivirus is required.",
     "av_off": "Antivirus is off.",
     "refresh": "Refresh scanner status",

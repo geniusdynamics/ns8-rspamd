@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
 image=$1
 work=$2
@@ -14,7 +14,12 @@ cleanup() {
             runagent -m "$id" podman ps -a >&2 || true
         done
     fi
-    for id in "${modules[@]}"; do remove-module --no-preserve "$id" >/dev/null || true; done
+    for id in "${modules[@]}"; do
+        if [[ -n $(owner "$id") ]]; then
+            remove-module --no-preserve "$id" >/dev/null || status=1
+            [[ $(redis-cli --raw EXISTS "module/$id/srv/tcp/rspamd-scan") == 0 ]] || status=1
+        fi
+    done
     sed -i '/ # rspamd-ci-fixture$/d' /etc/hosts
     rm -rf -- "$work"
     exit "$status"
@@ -99,6 +104,15 @@ printf '{"consumer_module_uuid":"%s"}\n' "$(owner "$first")" | local_secret "$pr
 cfg "$provider" | jq -e '.consumers | length == 1 and all(.[]; has("verifier") | not)'
 runagent -m "$provider" export-metrics | grep '^rspamd_ready 1$'
 runagent -m "$provider" podman exec rspamd-bayes valkey-cli SET ci:restore persistent >/dev/null
+
+echo Testing forced in-place update
+api cluster/update-module "$(jq -cn --arg id "$provider" --arg image "$image" \
+    '{module_url:$image,instances:[$id],force:true}')"
+ready "$provider"
+[[ $(redis-cli --raw HGET "module/$provider/srv/tcp/rspamd-scan" port) == "$port" ]]
+[[ $(code --header @rotated.h) == 401 ]]
+[[ $(code --header @second.h) == 200 ]]
+[[ $(runagent -m "$provider" podman exec rspamd-bayes valkey-cli --raw GET ci:restore) == persistent ]]
 
 echo Testing clone isolation
 clone=$(api cluster/clone-module "{\"module\":\"$provider\",\"node\":1,\"replace\":false}" | jq -er '.module_id')

@@ -124,6 +124,9 @@ func (s *scanner) authorized(password []string) bool {
 }
 
 func (s *scanner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A scan is one request per connection. Reject before accepting an
+	// unauthenticated body, including clients using Expect: 100-continue.
+	w.Header().Set("Connection", "close")
 	if r.URL.EscapedPath() != "/checkv2" || r.URL.RawQuery != "" || r.URL.ForceQuery {
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -153,6 +156,10 @@ func (s *scanner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	deadline := acceptedAt.Add(scanBudget)
 	ctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
+	if ctx.Err() != nil {
+		s.respond(w, started, "timeout", http.StatusServiceUnavailable, nil)
+		return
+	}
 	// Keep the HTTP connection's read deadline within the same scan budget.
 	_ = http.NewResponseController(w).SetReadDeadline(deadline)
 	p, err := s.loadPolicy()

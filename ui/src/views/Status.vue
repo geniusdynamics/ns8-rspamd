@@ -29,6 +29,15 @@
           <p>
             {{
               $t(
+                config.bayes_ready
+                  ? "scanner.bayes_ready"
+                  : "scanner.bayes_unavailable"
+              )
+            }}
+          </p>
+          <p>
+            {{
+              $t(
                 config.av_mode === "required"
                   ? "scanner.av_required"
                   : "scanner.av_off"
