@@ -39,7 +39,7 @@ podman pod create --name "$pod" --network none >/dev/null
 podman run -d --name "$bayes" --pod "$pod" \
     -v "$base/worker:/run/scanner:z" docker.io/valkey/valkey:9.2.2-alpine \
     valkey-server --bind 127.0.0.1 --unixsocket /run/scanner/bayes.sock --unixsocketperm 666 >/dev/null
-podman run -d --name "$worker" --pod "$pod" \
+podman run -d --name "$worker" --pod "$pod" --image-volume=ignore \
     -v "$base/worker:/run/scanner:z" -v "$base/rules:/etc/rspamd/rules:ro,Z" \
     -v "$PWD/imageroot/etc/rspamd/local.d:/etc/rspamd/local.d:ro,Z" \
     -v "$PWD/imageroot/etc/rspamd/override.d:/etc/rspamd/override.d:ro,Z" \

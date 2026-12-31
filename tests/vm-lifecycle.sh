@@ -6,6 +6,7 @@ work=$2
 cd "$work"
 name=rspamd.ns8-ci.test
 modules=()
+repo=
 cleanup() {
     status=$?
     if ((status)); then
@@ -21,6 +22,9 @@ cleanup() {
             [[ $(redis-cli --raw EXISTS "module/$id/srv/tcp/rspamd-scan") == 0 ]] || status=1
         fi
     done
+    if [[ -n "$repo" ]]; then
+        api cluster/remove-backup-repository "{\"id\":\"$repo\"}" >/dev/null || status=1
+    fi
     sed -i '/ # rspamd-ci-fixture$/d' /etc/hosts
     rm -rf -- "$work"
     exit "$status"
@@ -124,8 +128,10 @@ cfg "$clone" | jq -e '.consumers == [] and .endpoint == "" and .ready == false'
 ready "$provider"
 
 echo Testing snapshot restore without inherited grants
-repo=$(api cluster/add-backup-repository "{\"name\":\"rspamd-fixture\",\"provider\":\"cluster\",\"url\":\"webdav:http://$mesh:4694\",\"password\":\"\",\"parameters\":{}}" | jq -er '.id')
-job=$(api cluster/add-backup "{\"name\":\"rspamd-fixture\",\"repository\":\"$repo\",\"schedule\":\"daily\",\"retention\":1,\"instances\":[\"$provider\"],\"enabled\":true}" | jq -er '.id')
+backup_url=$(api cluster/list-cluster-backup-endpoints '{}' | jq -er '.endpoints[0].url')
+repo=$(api cluster/add-backup-repository "$(jq -cn --arg url "$backup_url" \
+    '{name:"rspamd-fixture",provider:"cluster",url:$url,password:"",parameters:{}}')" | jq -er '.id')
+job=$(api cluster/add-backup "{\"name\":\"rspamd-fixture\",\"repository\":\"$repo\",\"schedule\":\"daily\",\"retention\":1,\"instances\":[\"$provider\"],\"enabled\":true}" | jq -er 'select(type == "number" and . >= 1)')
 api cluster/run-backup "{\"id\":$job}"
 snapshot=""
 for _ in $(seq 1 45); do
