@@ -1,0 +1,9 @@
+From: Sender <sender@example.org>
+To: Recipient <recipient@example.net>
+Subject: Meeting notes
+Message-ID: <scanner-fixture@example.org>
+X-Scanner-CI: allow-this-fixture
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+
+The team meeting has moved to Tuesday morning. Please bring your notes.

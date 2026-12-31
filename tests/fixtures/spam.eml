@@ -1,0 +1,8 @@
+From: sender@example.org
+To: recipient@example.net
+Subject: Deterministic spam policy fixture
+Message-ID: <scanner-spam-fixture@example.org>
+Content-Type: text/plain
+X-Scanner-CI: reject-this-fixture
+
+This benign message exercises the test-only Rspamd map.

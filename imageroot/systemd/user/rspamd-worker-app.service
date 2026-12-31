@@ -1,0 +1,21 @@
+[Unit]
+Description=Private Rspamd normal worker
+BindsTo=rspamd.service
+PartOf=rspamd.service
+After=rspamd.service rspamd-bayes-app.service
+
+[Service]
+Environment=PODMAN_SYSTEMD_UNIT=%n
+Type=forking
+PIDFile=%t/rspamd-worker.pid
+Restart=on-failure
+ExecStartPre=/usr/bin/rm -f %t/rspamd-worker.pid %t/rspamd-worker.cid %S/state/worker/scan.sock
+ExecStart=/usr/bin/podman run --detach --replace --name rspamd-worker --cgroups=no-conmon \
+    --conmon-pidfile %t/rspamd-worker.pid --cidfile %t/rspamd-worker.cid --pod-id-file %t/rspamd.pod-id \
+    --log-driver=none --memory=768m \
+    --volume %S/etc/rspamd/local.d:/etc/rspamd/local.d:ro,Z \
+    --volume %S/etc/rspamd/override.d:/etc/rspamd/override.d:ro,Z \
+    --volume %S/state/worker:/run/scanner:z --volume %S/state/rules:/etc/rspamd/rules:ro,Z \
+    docker.io/rspamd/rspamd:4.3.5
+ExecStop=/usr/bin/podman stop --ignore --cidfile %t/rspamd-worker.cid -t 10
+ExecStopPost=/usr/bin/podman rm --ignore --force --cidfile %t/rspamd-worker.cid

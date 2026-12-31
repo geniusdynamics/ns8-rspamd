@@ -1,0 +1,10 @@
+- /state/grants.json
+- /state/pending-tls.json
+- /state/status.json*
+- /state/discovery.json
+- /state/worker/**
+- /state/av/**
+- /state/server.pem
+- /state/server-ca.pem
+- /state/certificate.json
+- /state/scanner.lock

@@ -1,82 +1,44 @@
 #!/bin/bash
-
-#
-# Copyright (C) 2023 Nethesis S.r.l.
 # SPDX-License-Identifier: GPL-3.0-or-later
-#
+set -euo pipefail
 
-# Terminate on error
-set -e
+image="${REPOBASE:-ghcr.io/geniusdynamics}/rspamd"
+module=$(buildah from scratch)
+builder=""
+node=""
+cleanup() {
+    buildah rm "$module"
+    if [[ -n "$builder" ]]; then buildah rm "$builder"; fi
+    if [[ -n "$node" ]]; then buildah rm "$node"; fi
+}
+trap cleanup EXIT
 
-# Prepare variables for later use
-images=()
-# The image will be pushed to GitHub container registry
-repobase="${REPOBASE:-ghcr.io/nethserver}"
-# Configure the image name
-reponame="kickstart"
-# Node.js 25+ no longer ships Corepack, install it from npm
-# renovate: datasource=npm packageName=corepack
-corepack_version=0.36.0
+# Keep the compiled gateway on the module host. Only the two pinned engines
+# need containers; the worker socket is private to the module user.
+builder=$(buildah from docker.io/library/golang:1.27.4)
+buildah copy "$builder" gateway /src
+buildah run --workingdir /src --env CGO_ENABLED=0 "$builder" \
+    go build -trimpath -o /out/rspamd-scan-gateway .
+buildah copy --from "$builder" "$module" /out/rspamd-scan-gateway /imageroot/bin/
 
-# Create a new empty container image
-container=$(buildah from scratch)
-
-# Reuse existing nodebuilder-kickstart container, to speed up builds
-if ! buildah containers --format "{{.ContainerName}}" | grep -q nodebuilder-kickstart; then
-    echo "Pulling NodeJS runtime..."
-    buildah from --name nodebuilder-kickstart -v "${PWD}:/usr/src:Z" docker.io/library/node:26.13.1-slim
-    buildah run nodebuilder-kickstart sh -c "npm install -g corepack@${corepack_version} && corepack enable"
-fi
-
-echo "Build static UI files with node..."
-buildah run \
-    --workingdir=/usr/src/ui \
-    --env="NODE_OPTIONS=--openssl-legacy-provider" \
-    nodebuilder-kickstart \
-    sh -c "yarn install && yarn build"
-
-# Add imageroot directory to the container image
-buildah add "${container}" imageroot /imageroot
-buildah add "${container}" ui/dist /ui
-# Setup the entrypoint, ask to reserve one TCP port with the label and set a rootless container
-# Select you image(s) with the label org.nethserver.images
-# ghcr.io/xxxxx is the GitHub container registry or your own registry or docker.io for Docker Hub
-# The image tag is set to latest by default, but can be overridden with the IMAGETAG environment variable
-# --label="org.nethserver.images=docker.io/mariadb:13.0.2 docker.io/roundcube/roundcubemail:1.6.19-apache"
-# rootfull=0 === rootless container
-# tcp-ports-demand=1 number of tcp Port to reserve , 1 is the minimum, can be udp or tcp
+node=$(buildah from -v "$PWD:/usr/src:Z" docker.io/library/node:26.13.1-slim)
+buildah run --workingdir /usr/src/ui --env NODE_OPTIONS=--openssl-legacy-provider "$node" \
+    sh -c 'npm exec --yes --package=corepack@0.36.0 -- corepack yarn install --immutable &&
+           npm exec --yes --package=corepack@0.36.0 -- corepack yarn build'
+buildah add "$module" imageroot /imageroot
+buildah add "$module" ui/dist /ui
 buildah config --entrypoint=/ \
-    --label="org.nethserver.authorizations=traefik@node:routeadm" \
+    --label="org.nethserver.authorizations=node:portsadm" \
     --label="org.nethserver.tcp-ports-demand=1" \
     --label="org.nethserver.rootfull=0" \
     --label="org.nethserver.min-core=3.20.1" \
-    --label="org.nethserver.images=docker.io/postgres:17.11-alpine docker.io/nginx:1.31.8-alpine" \
-    "${container}"
-# Commit the image
-buildah commit "${container}" "${repobase}/${reponame}"
+    --label="org.nethserver.volumes=rspamd-bayes" \
+    --label="org.nethserver.images=docker.io/rspamd/rspamd:4.3.5 docker.io/valkey/valkey:9.2.2-alpine" \
+    "$module"
+buildah commit "$module" "$image"
 
-# Append the image URL to the images array
-images+=("${repobase}/${reponame}")
-
-#
-# NOTICE:
-#
-# It is possible to build and publish multiple images.
-#
-# 1. create another buildah container
-# 2. add things to it and commit it
-# 3. append the image url to the images array
-#
-
-#
-# Setup CI when pushing to Github. 
-# Warning! docker::// protocol expects lowercase letters (,,)
-if [[ -n "${CI}" ]]; then
-    # Set output value for Github Actions
-    printf "images=%s\n" "${images[*],,}" >> "${GITHUB_OUTPUT}"
+if [[ -n "${CI:-}" ]]; then
+    printf 'images=%s\n' "${image,,}" >> "$GITHUB_OUTPUT"
 else
-    # Just print info for manual push
-    printf "Publish the images with:\n\n"
-    for image in "${images[@],,}"; do printf "  buildah push %s docker://%s:%s\n" "${image}" "${image}" "${IMAGETAG:-latest}" ; done
-    printf "\n"
+    printf 'Built %s\n' "$image"
 fi

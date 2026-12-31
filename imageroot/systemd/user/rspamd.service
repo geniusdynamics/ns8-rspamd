@@ -1,0 +1,17 @@
+[Unit]
+Description=Private Rspamd and Bayes pod
+Wants=rspamd-bayes-app.service rspamd-worker-app.service
+Before=rspamd-bayes-app.service rspamd-worker-app.service
+
+[Service]
+Type=forking
+PIDFile=%t/rspamd.pid
+Environment=PODMAN_SYSTEMD_UNIT=%n
+ExecStartPre=/usr/bin/rm -f %t/rspamd.pid %t/rspamd.pod-id
+ExecStartPre=/usr/bin/podman pod create --name rspamd --replace --infra-conmon-pidfile %t/rspamd.pid --pod-id-file %t/rspamd.pod-id
+ExecStart=/usr/bin/podman pod start --pod-id-file %t/rspamd.pod-id
+ExecStop=/usr/bin/podman pod stop --ignore --pod-id-file %t/rspamd.pod-id -t 10
+ExecStopPost=/usr/bin/podman pod rm --ignore --force --pod-id-file %t/rspamd.pod-id
+
+[Install]
+WantedBy=default.target

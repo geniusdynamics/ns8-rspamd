@@ -1,35 +1,16 @@
 {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "title": "Configure kickstart",
-    "$id": "http://nethserver.org/json-schema/task/input/kickstart/configure-module",
-    "description": "Configure kickstart",
-    "examples": [
-        {
-            "host": "kickstart.domain.org",
-            "http2https": true,
-            "lets_encrypt": true
-        }
-    ],
-    "type": "object",
-    "required": [
-        "host"
-    ],
-    "properties": {
-        "host": {
-            "type": "string",
-            "description": "Host name for the application, like 'kickstart.domain.org'",
-            "format": "hostname",
-            "pattern": "\\."
-        },
-        "lets_encrypt": {
-            "type": "boolean",
-            "title": "Let's Encrypt certificate",
-            "description": "Request a valid Let's Encrypt certificate."
-        },
-        "http2https": {
-            "type": "boolean",
-            "title": "HTTP to HTTPS redirection",
-            "description": "Redirect all the HTTP requests to HTTPS"
-        }
-    }
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tls_name", "max_bytes", "av_mode", "av_uuids"],
+  "properties": {
+    "tls_name": {"type": "string", "minLength": 3, "maxLength": 253},
+    "max_bytes": {"type": "integer", "minimum": 1024, "maximum": 10485760},
+    "av_mode": {"enum": ["off", "required"]},
+    "av_uuids": {
+      "type": "array", "uniqueItems": true, "maxItems": 8,
+      "items": {"type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"}
+    },
+    "activate_tls": {"type": "boolean"}
+  }
 }

@@ -1,1 +1,2 @@
-# Placeholder, see bug NethServer/dev#7058
+#!/bin/sh
+exec "$AGENT_INSTALL_DIR/bin/scanner-control" destroy
