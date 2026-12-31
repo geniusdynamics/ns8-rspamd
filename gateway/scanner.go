@@ -146,10 +146,15 @@ func (s *scanner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	started := time.Now()
-	ctx, cancel := context.WithTimeout(r.Context(), scanBudget)
+	acceptedAt, ok := r.Context().Value(acceptedAtKey{}).(time.Time)
+	if !ok {
+		acceptedAt = started
+	}
+	deadline := acceptedAt.Add(scanBudget)
+	ctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
 	// Keep the HTTP connection's read deadline within the same scan budget.
-	_ = http.NewResponseController(w).SetReadDeadline(started.Add(scanBudget))
+	_ = http.NewResponseController(w).SetReadDeadline(deadline)
 	p, err := s.loadPolicy()
 	if err != nil {
 		s.respond(w, started, "policy", http.StatusServiceUnavailable, nil)
@@ -327,24 +332,33 @@ func (s *scanner) backoff(uuid string) {
 
 func (s *scanner) callAV(ctx context.Context, uuid string, e endpoint, body []byte) string {
 	var binding struct {
-		Token   string `json:"token"`
-		TLSName string `json:"tls_name"`
+		Token   string  `json:"token"`
+		TLSName string  `json:"tls_name"`
+		CA      *string `json:"ca"`
 	}
-	if readJSON(filepath.Join(s.state, "av", uuid+".json"), 4096, &binding) != nil ||
+	if readJSON(filepath.Join(s.state, "av", uuid+".json"), 128<<10, &binding) != nil ||
 		!validToken(binding.Token) || binding.TLSName != e.TLSName ||
 		net.ParseIP(e.Host) == nil || e.Port < 1 || e.Port > 65535 {
 		return "av_configuration"
 	}
 	host := net.JoinHostPort(e.Host, strconv.Itoa(e.Port))
-	pem, err := os.ReadFile(filepath.Join(s.state, "av", uuid+".pem"))
-	var roots *x509.CertPool
-	if err == nil {
-		roots = x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(pem) {
+	// Pre-V1 follow-up installations may still have a separate CA file.
+	// New credentials include the trust bundle in the atomic binding.
+	if binding.CA == nil {
+		path := filepath.Join(s.state, "av", uuid+".pem")
+		pem, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "av_configuration"
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "av_configuration"
+		legacy := string(pem)
+		binding.CA = &legacy
+	}
+	var roots *x509.CertPool
+	if *binding.CA != "" {
+		roots = x509.NewCertPool()
+		if !roots.AppendCertsFromPEM([]byte(*binding.CA)) {
+			return "av_configuration"
+		}
 	}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {

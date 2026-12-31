@@ -12,12 +12,15 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
 )
 
 const probe = "From: probe@example.org\r\nTo: probe@example.net\r\nSubject: Scanner health probe\r\n\r\nScanner health probe.\r\n"
+
+type acceptedAtKey struct{}
 
 type status struct {
 	Ready         bool              `json:"ready"`
@@ -116,6 +119,12 @@ func main() {
 		log.Fatal("expected a state directory and listen address")
 	}
 	state, addr := os.Args[1], os.Args[2]
+	host, port, err := net.SplitHostPort(addr)
+	portNumber, portErr := strconv.Atoi(port)
+	if address := net.ParseIP(host); err != nil || address == nil || address.IsUnspecified() ||
+		portErr != nil || portNumber < 1 || portNumber > 65535 {
+		log.Fatal("an explicit mesh IP and allocated port are required")
+	}
 	socket := filepath.Join(state, "worker", "scan.sock")
 	s := &scanner{
 		state: state,
@@ -145,6 +154,9 @@ func main() {
 		Protocols:         new(http.Protocols),
 		ErrorLog:          log.New(io.Discard, "", 0),
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
+		ConnContext: func(ctx context.Context, _ net.Conn) context.Context {
+			return context.WithValue(ctx, acceptedAtKey{}, time.Now())
+		},
 	}
 	server.Protocols.SetHTTP1(true)
 	server.SetKeepAlivesEnabled(false)

@@ -94,7 +94,7 @@ address, path and binding TLS name, and connects directly to the attested IP
 while verifying that name and certificate chain. Discovery expires after
 30 seconds and refreshes on matching events and every ten seconds.
 
-The entire request has a 2.5-second scan budget after headers, with up to
+The entire connection has a 2.5-second scan budget, with up to
 700 ms per AV attempt within it. Transport failures, `429` and `503` may
 trigger **one** standby attempt. The failed candidate is eligible for a
 scan probe again after five seconds. Infection is final; oversize,

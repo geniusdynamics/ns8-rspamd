@@ -342,10 +342,8 @@ def secrets_input():
         ca = data.get("ca", "")
         if ca:
             ssl.create_default_context(cadata=ca)
-            write(f"av/{uuid}.pem", ca.encode())
-        else:
-            (STATE / f"av/{uuid}.pem").unlink(missing_ok=True)
-        write_json(f"av/{uuid}.json", {"token": token, "tls_name": name})
+        write_json(f"av/{uuid}.json", {"token": token, "tls_name": name, "ca": ca})
+        (STATE / f"av/{uuid}.pem").unlink(missing_ok=True)
         refresh()
     elif sys.argv[2] in {"authorize", "revoke"}:
         grant(data, revoke=sys.argv[2] == "revoke")

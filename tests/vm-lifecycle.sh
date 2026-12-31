@@ -23,7 +23,11 @@ trap cleanup EXIT
 trap 'printf "Lifecycle failed at line %s\n" "$LINENO" >&2' ERR
 
 api() { api-cli run "$1" --data "$2"; }
-install() { add-module "$image" 1 | jq -er '.module_id'; }
+install() {
+    local request
+    request=$(jq -cn --arg image "$image" '{image:$image,node:1}')
+    api cluster/add-module "$request" | jq -er '.module_id'
+}
 cfg() { api "module/$1/get-configuration" '{}'; }
 owner() { redis-cli --raw HGET cluster/module_uuid "$1"; }
 local_secret() { runagent -m "$1" scanner-control secrets "$2"; }
